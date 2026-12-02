@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-Q6FholzeWP6HYV0+i3vb1D3tSlX/xAAVSroG3PXY7NU=' https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-hum/JmY8gP4d6Phs1rTxKRhHASieZ9+cjt1K8AP+aXE=' https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1393,6 +1393,15 @@ async function loadLocal() {
         return null;
     candidates.sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
     const newest = candidates[0];
+    /* Hız: en güncel kopya zaten IndexedDB'deyse her açılışta 40 MB'lık veriyi yeniden yazma.
+       Sadece eskimiş küçük localStorage kopyalarını sil (ucuz). */
+    if (idb && newest === idb) {
+        if (local && (Number(local.savedAt) || 0) < (Number(idb.savedAt) || 0))
+            lsRemove(DB_KEY);
+        if (backup && (Number(backup.savedAt) || 0) < (Number(idb.savedAt) || 0))
+            lsRemove(BACKUP_KEY);
+        return { savedAt: Number(newest.savedAt) || 0, data: normalizeData(applyPreloadUpgrade(newest.data)), rawPin: newest.rawPin };
+    }
     /* En güncel kopyayı diğer katmanlara da senkronla (PIN olmadan). */
     const syncRecord = { savedAt: newest.savedAt, data: newest.data };
     {
@@ -4419,9 +4428,13 @@ function App() {
                     console.warn("PIN taşınamadı:", e);
                 }
                 initial = sanitizeCatalogData(initial);
-                if (best || fastLocal)
-                    await saveLocal(initial).catch(() => { });
+                /* Hız: veriyi her açılışta yeniden kaydetmek (40 MB IndexedDB yazımı) ekranı saniyelerce bekletiyordu.
+                   Temizleme/yükseltme her açılışta zaten uygulanıyor; kalıcı yazım sadece eski PIN taşındıysa
+                   ya da veri yalnızca localStorage'da duruyorsa, ekran açıldıktan sonra arka planda yapılır. */
+                const needPersist = !!(best || fastLocal) && ((best?.rawPin ?? fastLocal?.rawPin) != null || !best);
                 setData(initial);
+                if (needPersist)
+                    setTimeout(() => { saveLocal(initial).catch(() => { }); }, 2500);
                 requestPersistentStorage().catch(() => { });
                 setLanguage(lsGet(LANG_KEY) === "EN" ? "EN" : "TR");
                 setActiveCat((initial?.categories || []).find(c => (c.items || []).length)?.id || initial?.categories?.[0]?.id || null);
